@@ -1,0 +1,4 @@
+faster-whisper>=1.2,<2
+av>=11,<19
+yt-dlp[default]
+tqdm>=4.66,<5

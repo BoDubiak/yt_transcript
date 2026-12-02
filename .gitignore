@@ -1,0 +1,16 @@
+# Only reviewed source and documentation files may be added to Git.
+# Everything else is private by default: recordings, transcripts, models,
+# checkpoints, credentials, logs, virtual environments and editor settings.
+/*
+
+!/.gitignore
+!/README.md
+!/requirements.txt
+!/transcribe.py
+!/audio_processing.py
+!/transcript_cache.py
+!/test_transcribe.py
+!/test_workflow.py
+!/LICENSE
+
+# Add new public project files explicitly above after reviewing their contents.
