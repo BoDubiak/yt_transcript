@@ -386,8 +386,10 @@ def interactive_search(args):
             print("Введіть хоча б одне слово.")
 
 
-def interactive_arguments():
-    print("Пошук фраз у відео — швидкий режим. Готові розшифровки використовуються повторно.")
+def interactive_arguments(defaults=None):
+    defaults = defaults or {}
+    default_language = defaults.get("language", "uk")
+    print("Пошук фраз у відео. Готові розшифровки використовуються повторно.")
     while True:
         source = input("URL відео: ").strip().strip('"')
         parsed = urlparse(source)
@@ -395,7 +397,7 @@ def interactive_arguments():
             break
         print("Введіть повне посилання на відео, починаючи з https://")
     while True:
-        language = input("Мова: uk — українська, ru — російська, auto — автоматично [uk]: ").strip().lower() or "uk"
+        language = input(f"Мова: uk — українська, ru — російська, auto — автоматично [{default_language}]: ").strip().lower() or default_language
         if language in ("uk", "ru", "auto"):
             break
         print("Виберіть uk, ru або auto.")
@@ -404,11 +406,12 @@ def interactive_arguments():
         if tokens(query):
             break
         print("Введіть хоча б одне слово.")
-    return ["transcribe", source, "--query", query, "--fast", "--language", language, "--fuzzy"]
+    return ["transcribe", source, "--query", query, "--language", language]
 
 
-def main():
+def build_parser(defaults=None):
     parser = argparse.ArgumentParser(description="Розпізнавання аудіо Whisper і пошук із таймкодами")
+    parser.add_argument("--config", help="JSON із типовими налаштуваннями; типово config.json поруч зі скриптом")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("transcribe", help="Розпізнати YouTube або локальний аудіо/відеофайл")
     run.add_argument("source")
@@ -417,22 +420,67 @@ def main():
     run.add_argument("--language", choices=["auto", "uk", "ru"], default="auto")
     run.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
     run.add_argument("--compute-type", default=None)
-    run.add_argument("--fast", action="store_true", help="Пакетна обробка, beam=1, таймкоди сегментів")
+    run.add_argument("--fast", action=argparse.BooleanOptionalAction, help="Пакетна обробка, beam=1, таймкоди сегментів")
     run.add_argument("--batch-size", type=int, choices=range(1, 33), default=8)
-    run.add_argument("--word-timestamps", action="store_true", help="Таймкоди слів також у --fast (повільніше)")
+    run.add_argument("--word-timestamps", action=argparse.BooleanOptionalAction, help="Таймкоди слів також у --fast (повільніше)")
     run.add_argument("--query")
-    run.add_argument("--fuzzy", action="store_true", help="Також шукати схожі варіанти слів")
-    run.add_argument("--refine", action="store_true", help="Уточнювати таймкоди лише знайдених фрагментів")
-    run.add_argument("--verbose", action="store_true", help="Друкувати розпізнані фрази під час роботи")
+    run.add_argument("--fuzzy", action=argparse.BooleanOptionalAction, help="Також шукати схожі варіанти слів")
+    run.add_argument("--refine", action=argparse.BooleanOptionalAction, help="Уточнювати таймкоди лише знайдених фрагментів")
+    run.add_argument("--verbose", action=argparse.BooleanOptionalAction, help="Друкувати розпізнані фрази під час роботи")
     run.add_argument("--overwrite", action="store_true")
     find = commands.add_parser("search", help="Шукати у збереженій розшифровці")
     find.add_argument("transcript", type=Path)
     find.add_argument("query")
-    find.add_argument("--fuzzy", action="store_true", help="Також шукати схожі варіанти слів")
+    find.add_argument("--fuzzy", action=argparse.BooleanOptionalAction, help="Також шукати схожі варіанти слів")
+    if defaults:
+        run.set_defaults(**defaults)
+        find.set_defaults(**{k: defaults[k] for k in ("fuzzy",) if k in defaults})
+    return parser
+
+
+def load_config(path, required=False):
+    """Validate defaults before argparse applies explicit CLI overrides."""
+    if not path.exists() and not required:
+        return {}
     try:
-        interactive = not sys.argv[1:]
-        arguments = sys.argv[1:] or interactive_arguments()
-        args = parser.parse_args(arguments)
+        values = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Не вдалося прочитати конфігурацію {path}: {error}") from error
+    if not isinstance(values, dict):
+        raise ValueError("Конфігурація має бути JSON-об'єктом.")
+    types = {"model": str, "language": str, "device": str, "compute_type": str,
+             "fast": bool, "batch_size": int, "word_timestamps": bool,
+             "fuzzy": bool, "refine": bool, "verbose": bool}
+    choices = {"language": ("auto", "uk", "ru"), "device": ("auto", "cpu", "cuda"),
+               "batch_size": range(1, 33)}
+    for key, value in values.items():
+        if key not in types:
+            raise ValueError(f"Невідомий параметр конфігурації: {key}")
+        if key == "compute_type" and value is None:
+            continue
+        if type(value) is not types[key] or (isinstance(value, str) and not value.strip()):
+            raise ValueError(f"Некоректний тип або порожнє значення параметра: {key}")
+        if key in choices and value not in choices[key]:
+            raise ValueError(f"Некоректне значення параметра {key}: {value}")
+    return values
+
+
+def parse_arguments(argv):
+    config_parser = argparse.ArgumentParser(add_help=False)
+    config_parser.add_argument("--config")
+    config_args, remaining = config_parser.parse_known_args(argv)
+    path = Path(config_args.config) if config_args.config else Path(__file__).with_name("config.json")
+    defaults = load_config(path, required=config_args.config is not None)
+    parser = build_parser(defaults)
+    interactive = not remaining
+    arguments = interactive_arguments(defaults) if interactive else remaining
+    return parser.parse_args(arguments), interactive
+
+
+def main():
+    parser = build_parser()
+    try:
+        args, interactive = parse_arguments(sys.argv[1:])
         if interactive:
             interactive_search(args)
         elif args.command == "transcribe":

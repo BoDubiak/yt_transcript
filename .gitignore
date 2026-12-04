@@ -7,6 +7,8 @@
 !/README.md
 !/requirements.txt
 !/transcribe.py
+!/config.json
+!/test_config.py
 !/audio_processing.py
 !/transcript_cache.py
 !/test_transcribe.py

@@ -1,0 +1,12 @@
+{
+  "model": "large-v3",
+  "language": "uk",
+  "device": "auto",
+  "compute_type": null,
+  "fast": false,
+  "batch_size": 8,
+  "word_timestamps": true,
+  "fuzzy": true,
+  "refine": false,
+  "verbose": false
+}
